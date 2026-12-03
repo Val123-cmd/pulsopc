@@ -214,7 +214,41 @@
 </div>
 
 @code {
-    private string PestanaActiva = "inicio";
+using System.Diagnostics;
+
+private TimeSpan _prevCpuTime = Process.GetCurrentProcess().TotalProcessorTime;
+private DateTime _prevCheckTime = DateTime.UtcNow;
+
+public double GetCpuUsagePercent()
+{
+    var currentCpuTime = Process.GetCurrentProcess().TotalProcessorTime;
+    var currentCheckTime = DateTime.UtcNow;
+
+    var cpuUsedMs = (currentCpuTime - _prevCpuTime).TotalMilliseconds;
+    var totalMsPassed = (currentCheckTime - _prevCheckTime).TotalMilliseconds * Environment.ProcessorCount;
+
+    _prevCpuTime = currentCpuTime;
+    _prevCheckTime = currentCheckTime;
+
+    if (totalMsPassed <= 0) return 0;
+
+    var usage = (cpuUsedMs / totalMsPassed) * 100.0;
+    return Math.Clamp(Math.Round(usage, 1), 0, 100);
+}
+
+public (double TotalGb, double FreeGb, double UsedPercent) GetDiskInfo()
+{
+    string rootPath = OperatingSystem.IsWindows() ? @"C:\" : "/";
+    var drive = new DriveInfo(rootPath);
+
+    double totalGb = Math.Round(drive.TotalSize / 1024d / 1024d / 1024d, 1);
+    double freeGb = Math.Round(drive.AvailableFreeSpace / 1024d / 1024d / 1024d, 1);
+    double usedGb = totalGb - freeGb;
+    double usedPercent = totalGb > 0 ? Math.Round((usedGb / totalGb) * 100, 1) : 0;
+
+    return (totalGb, freeGb, usedPercent);
+}
+private string PestanaActiva = "inicio";
 
     private int CpuUsage = 0;
     private double RamTotal = 8.0;
