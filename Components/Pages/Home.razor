@@ -279,6 +279,43 @@
         return (totalGb, freeGb, usedPercent);
     }
 
+    private (double TotalGb, double UsedGb, double FreeGb, int Percent) GetSystemRamInfo()
+    {
+        if (OperatingSystem.IsLinux() && File.Exists("/proc/meminfo"))
+        {
+            long memTotalKb = 0;
+            long memAvailableKb = 0;
+
+            foreach (var line in File.ReadLines("/proc/meminfo"))
+            {
+                if (line.StartsWith("MemTotal:"))
+                {
+                    long.TryParse(new string(line.Where(char.IsDigit).ToArray()), out memTotalKb);
+                }
+                else if (line.StartsWith("MemAvailable:"))
+                {
+                    long.TryParse(new string(line.Where(char.IsDigit).ToArray()), out memAvailableKb);
+                }
+            }
+
+            if (memTotalKb > 0)
+            {
+                double totalGb = Math.Round(memTotalKb / 1024.0 / 1024.0, 2);
+                double freeGb = Math.Round(memAvailableKb / 1024.0 / 1024.0, 2);
+                double usedGb = Math.Max(0, Math.Round(totalGb - freeGb, 2));
+                int pct = Math.Clamp((int)Math.Round((usedGb / totalGb) * 100), 0, 100);
+                return (totalGb, usedGb, freeGb, pct);
+            }
+        }
+
+        var gcInfo = GC.GetGCMemoryInfo();
+        double fallbackTotal = Math.Round(gcInfo.TotalAvailableMemoryBytes / (1024.0 * 1024.0 * 1024.0), 2);
+        double fallbackUsed = Math.Round(Process.GetCurrentProcess().WorkingSet64 / (1024.0 * 1024.0 * 1024.0), 2);
+        double fallbackFree = Math.Max(0, Math.Round(fallbackTotal - fallbackUsed, 2));
+        int fallbackPct = fallbackTotal > 0 ? Math.Clamp((int)Math.Round((fallbackUsed / fallbackTotal) * 100), 0, 100) : 0;
+        return (fallbackTotal, fallbackUsed, fallbackFree, fallbackPct);
+    }
+
     private RenderFragment RenderTacometro(int porcentaje, string textoValor, string etiqueta) => __builder =>
     {
         int limpio = Math.Clamp(porcentaje, 0, 100);
@@ -363,20 +400,11 @@
                 CpuUsage = Math.Clamp((int)Math.Round(GetCpuUsagePercent()), 0, 100);
             }
 
-            var memInfo = GC.GetGCMemoryInfo();
-            double totalBytes = memInfo.TotalAvailableMemoryBytes;
-            RamTotal = Math.Round(totalBytes / (1024.0 * 1024.0 * 1024.0), 1);
-
-            long memoriaProcesos = Process.GetCurrentProcess().WorkingSet64;
-            foreach (var proc in Process.GetProcesses())
-            {
-                try { memoriaProcesos += proc.WorkingSet64; } catch { }
-            }
-
-            RamUsed = Math.Round(memoriaProcesos / (1024.0 * 1024.0 * 1024.0), 1);
-            if (RamUsed > RamTotal) RamUsed = RamTotal * 0.85;
-            RamAvailable = Math.Max(0, Math.Round(RamTotal - RamUsed, 1));
-            RamPorcentaje = Math.Clamp(CalcularPorcentaje(RamUsed, RamTotal), 0, 100);
+            var ram = GetSystemRamInfo();
+            RamTotal = ram.TotalGb;
+            RamUsed = ram.UsedGb;
+            RamAvailable = ram.FreeGb;
+            RamPorcentaje = ram.Percent;
 
             string rootPath = OperatingSystem.IsWindows() ? @"C:\" : "/";
             DriveInfo disco = new DriveInfo(rootPath);
