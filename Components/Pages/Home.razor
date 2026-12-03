@@ -464,7 +464,14 @@
                 .ToList();
 
             UnidadesDisco = DriveInfo.GetDrives()
-                .Where(d => d.IsReady)
+                .Where(d => d.IsReady &&
+                            d.TotalSize > 0 &&
+                            !string.Equals(d.DriveFormat, "proc", StringComparison.OrdinalIgnoreCase) &&
+                            !string.Equals(d.DriveFormat, "sysfs", StringComparison.OrdinalIgnoreCase) &&
+                            !string.Equals(d.DriveFormat, "cgroup2", StringComparison.OrdinalIgnoreCase) &&
+                            !string.Equals(d.DriveFormat, "devpts", StringComparison.OrdinalIgnoreCase) &&
+                            !string.Equals(d.DriveFormat, "mqueue", StringComparison.OrdinalIgnoreCase) &&
+                            !string.Equals(d.DriveFormat, "tmpfs", StringComparison.OrdinalIgnoreCase))
                 .Select(d =>
                 {
                     double total = Math.Round(d.TotalSize / (1024.0 * 1024.0 * 1024.0), 1);
