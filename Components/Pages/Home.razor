@@ -1,4 +1,4 @@
-﻿@page "/"
+@page "/"
 @using System.Diagnostics
 @using System.IO
 @using System.Linq
@@ -214,41 +214,10 @@
 </div>
 
 @code {
-using System.Diagnostics;
+    private TimeSpan _prevCpuTime = Process.GetCurrentProcess().TotalProcessorTime;
+    private DateTime _prevCheckTime = DateTime.UtcNow;
 
-private TimeSpan _prevCpuTime = Process.GetCurrentProcess().TotalProcessorTime;
-private DateTime _prevCheckTime = DateTime.UtcNow;
-
-public double GetCpuUsagePercent()
-{
-    var currentCpuTime = Process.GetCurrentProcess().TotalProcessorTime;
-    var currentCheckTime = DateTime.UtcNow;
-
-    var cpuUsedMs = (currentCpuTime - _prevCpuTime).TotalMilliseconds;
-    var totalMsPassed = (currentCheckTime - _prevCheckTime).TotalMilliseconds * Environment.ProcessorCount;
-
-    _prevCpuTime = currentCpuTime;
-    _prevCheckTime = currentCheckTime;
-
-    if (totalMsPassed <= 0) return 0;
-
-    var usage = (cpuUsedMs / totalMsPassed) * 100.0;
-    return Math.Clamp(Math.Round(usage, 1), 0, 100);
-}
-
-public (double TotalGb, double FreeGb, double UsedPercent) GetDiskInfo()
-{
-    string rootPath = OperatingSystem.IsWindows() ? @"C:\" : "/";
-    var drive = new DriveInfo(rootPath);
-
-    double totalGb = Math.Round(drive.TotalSize / 1024d / 1024d / 1024d, 1);
-    double freeGb = Math.Round(drive.AvailableFreeSpace / 1024d / 1024d / 1024d, 1);
-    double usedGb = totalGb - freeGb;
-    double usedPercent = totalGb > 0 ? Math.Round((usedGb / totalGb) * 100, 1) : 0;
-
-    return (totalGb, freeGb, usedPercent);
-}
-private string PestanaActiva = "inicio";
+    private string PestanaActiva = "inicio";
 
     private int CpuUsage = 0;
     private double RamTotal = 8.0;
@@ -256,7 +225,7 @@ private string PestanaActiva = "inicio";
     private double RamAvailable = 0.0;
     private int RamPorcentaje = 0;
 
-    private string UnidadDisco = "C:";
+    private string UnidadDisco = OperatingSystem.IsWindows() ? "C:" : "/";
     private double DiskTotal = 0.0;
     private double DiskUsed = 0.0;
     private double DiskFree = 0.0;
@@ -279,6 +248,36 @@ private string PestanaActiva = "inicio";
 
     private PerformanceCounter? cpuCounter;
     private System.Threading.Timer? timer;
+
+    public double GetCpuUsagePercent()
+    {
+        var currentCpuTime = Process.GetCurrentProcess().TotalProcessorTime;
+        var currentCheckTime = DateTime.UtcNow;
+
+        var cpuUsedMs = (currentCpuTime - _prevCpuTime).TotalMilliseconds;
+        var totalMsPassed = (currentCheckTime - _prevCheckTime).TotalMilliseconds * Math.Max(1, Environment.ProcessorCount);
+
+        _prevCpuTime = currentCpuTime;
+        _prevCheckTime = currentCheckTime;
+
+        if (totalMsPassed <= 0) return 0;
+
+        var usage = (cpuUsedMs / totalMsPassed) * 100.0;
+        return Math.Clamp(Math.Round(usage, 1), 0, 100);
+    }
+
+    public (double TotalGb, double FreeGb, double UsedPercent) GetDiskInfo()
+    {
+        string rootPath = OperatingSystem.IsWindows() ? @"C:\" : "/";
+        var drive = new DriveInfo(rootPath);
+
+        double totalGb = Math.Round(drive.TotalSize / 1024d / 1024d / 1024d, 1);
+        double freeGb = Math.Round(drive.AvailableFreeSpace / 1024d / 1024d / 1024d, 1);
+        double usedGb = Math.Max(0, Math.Round(totalGb - freeGb, 1));
+        double usedPercent = totalGb > 0 ? Math.Round((usedGb / totalGb) * 100, 1) : 0;
+
+        return (totalGb, freeGb, usedPercent);
+    }
 
     private RenderFragment RenderTacometro(int porcentaje, string textoValor, string etiqueta) => __builder =>
     {
@@ -314,16 +313,29 @@ private string PestanaActiva = "inicio";
     {
         if (OperatingSystem.IsWindows())
         {
-            cpuCounter = new PerformanceCounter("Processor", "% Processor Time", "_Total");
-            cpuCounter.NextValue();
+            try
+            {
+                cpuCounter = new PerformanceCounter("Processor", "% Processor Time", "_Total");
+                cpuCounter.NextValue();
+            }
+            catch
+            {
+                cpuCounter = null;
+            }
         }
 
         LeerDatosReales();
 
         timer = new System.Threading.Timer(async _ =>
         {
-            LeerDatosReales();
-            await InvokeAsync(StateHasChanged);
+            try
+            {
+                LeerDatosReales();
+                await InvokeAsync(StateHasChanged);
+            }
+            catch
+            {
+            }
         }, null, 2000, 2000);
     }
 
@@ -346,6 +358,10 @@ private string PestanaActiva = "inicio";
             {
                 CpuUsage = Math.Clamp((int)Math.Round(cpuCounter.NextValue()), 0, 100);
             }
+            else
+            {
+                CpuUsage = Math.Clamp((int)Math.Round(GetCpuUsagePercent()), 0, 100);
+            }
 
             var memInfo = GC.GetGCMemoryInfo();
             double totalBytes = memInfo.TotalAvailableMemoryBytes;
@@ -362,14 +378,16 @@ private string PestanaActiva = "inicio";
             RamAvailable = Math.Max(0, Math.Round(RamTotal - RamUsed, 1));
             RamPorcentaje = Math.Clamp(CalcularPorcentaje(RamUsed, RamTotal), 0, 100);
 
-            DriveInfo disco = new DriveInfo("C");
+            string rootPath = OperatingSystem.IsWindows() ? @"C:\" : "/";
+            DriveInfo disco = new DriveInfo(rootPath);
             if (disco.IsReady)
             {
-                UnidadDisco = disco.Name.Replace("\\", "");
-                DiskTotal = Math.Round(disco.TotalSize / (1024.0 * 1024.0 * 1024.0), 1);
-                DiskFree = Math.Round(disco.AvailableFreeSpace / (1024.0 * 1024.0 * 1024.0), 1);
-                DiskUsed = Math.Round(DiskTotal - DiskFree, 1);
-                DiskPorcentaje = Math.Clamp(CalcularPorcentaje(DiskUsed, DiskTotal), 0, 100);
+                var infoDisco = GetDiskInfo();
+                UnidadDisco = OperatingSystem.IsWindows() ? disco.Name.Replace("\\", "") : "/";
+                DiskTotal = infoDisco.TotalGb;
+                DiskFree = infoDisco.FreeGb;
+                DiskUsed = Math.Round(Math.Max(0, DiskTotal - DiskFree), 1);
+                DiskPorcentaje = Math.Clamp((int)Math.Round(infoDisco.UsedPercent), 0, 100);
             }
 
             ProcesosActivos = Process.GetProcesses().Length;
@@ -425,7 +443,8 @@ private string PestanaActiva = "inicio";
                     double libre = Math.Round(d.AvailableFreeSpace / (1024.0 * 1024.0 * 1024.0), 1);
                     double usado = Math.Round(Math.Max(0, total - libre), 1);
                     int pct = total > 0 ? Math.Clamp((int)Math.Round((usado / total) * 100), 0, 100) : 0;
-                    return new InfoUnidad(d.Name.Replace("\\", ""), d.DriveFormat, total, usado, libre, pct);
+                    string nombreUnidad = OperatingSystem.IsWindows() ? d.Name.Replace("\\", "") : d.Name;
+                    return new InfoUnidad(nombreUnidad, d.DriveFormat, total, usado, libre, pct);
                 })
                 .ToList();
         }
